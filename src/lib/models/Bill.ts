@@ -2,7 +2,8 @@ import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
 
 const billSchema = new Schema(
   {
-    billKey: { type: String, required: true, unique: true },
+    tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
+    billKey: { type: String, required: true },
     customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true, index: true },
     wifiIdSnapshot: { type: String, required: true },
     customerNameSnapshot: { type: String, required: true },
@@ -29,7 +30,8 @@ const billSchema = new Schema(
   { timestamps: true }
 );
 
-billSchema.index({ status: 1, dueDate: 1 });
+billSchema.index({ tenantId: 1, billKey: 1 }, { unique: true });
+billSchema.index({ tenantId: 1, status: 1, dueDate: 1 });
 
 export type BillDoc = InferSchemaType<typeof billSchema> & { _id: mongoose.Types.ObjectId };
 export const BillModel: Model<BillDoc> =

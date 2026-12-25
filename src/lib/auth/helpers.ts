@@ -1,6 +1,7 @@
 import { RoleModel } from "@/lib/models/Role";
 import { collectPermissions } from "@/lib/permissions";
 import type { AuthUser } from "@/lib/auth/guard";
+import { TenantModel } from "@/lib/models/Tenant";
 
 export async function authUserFromDb(user: {
   _id: unknown;
@@ -9,8 +10,10 @@ export async function authUserFromDb(user: {
   phone?: string;
   roleIds?: unknown[];
   assignedAreaIds?: unknown[];
+  tenantId: unknown;
 }): Promise<AuthUser> {
-  const roles = await RoleModel.find({ _id: { $in: user.roleIds || [] } }).lean();
+  const tenant = await TenantModel.findById(user.tenantId).lean();
+  const roles = await RoleModel.find({ _id: { $in: user.roleIds || [] }, tenantId: user.tenantId }).lean();
   return {
     id: String(user._id),
     name: user.name,
@@ -25,5 +28,8 @@ export async function authUserFromDb(user: {
     permissions: Array.from(collectPermissions(roles)),
     assignedAreaIds: (user.assignedAreaIds || []).map(String),
     isSuperAdmin: roles.some((r) => r.slug === "super_admin"),
+    tenantId: String(user.tenantId),
+    tenantSlug: tenant?.slug || "",
+    tenantName: tenant?.name || "",
   };
 }

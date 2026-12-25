@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth/guard";
+import { requireAuth, tenantFilter } from "@/lib/auth/guard";
 import { connectDB } from "@/lib/db/mongoose";
 import { AreaModel } from "@/lib/models/Area";
 import { BillModel } from "@/lib/models/Bill";
@@ -11,9 +11,10 @@ import { fail, ok, serialize } from "@/lib/utils/api";
 
 export async function GET() {
   try {
-    await requireAuth("dashboard.view");
+    const user = await requireAuth("dashboard.view");
     await connectDB();
-    await refreshBillStatuses();
+    await refreshBillStatuses(user.tenantId);
+    const tf = tenantFilter(user);
 
     const now = new Date();
     const period = currentPeriod(now);
@@ -22,39 +23,25 @@ export async function GET() {
 
     const [customerCount, activeCount, newThisMonth, monthBills, monthPayments, balances, overdueBills, recentPayments, recentCustomers, areas, packages] =
       await Promise.all([
-        CustomerModel.countDocuments({ archivedAt: null }),
-        CustomerModel.countDocuments({ status: "active", archivedAt: null }),
-        CustomerModel.countDocuments({ createdAt: { $gte: monthStart }, archivedAt: null }),
-        BillModel.find({ period, status: { $ne: "void" } }).lean(),
+        CustomerModel.countDocuments({ ...tf, archivedAt: null }),
+        CustomerModel.countDocuments({ ...tf, status: "active", archivedAt: null }),
+        CustomerModel.countDocuments({ ...tf, createdAt: { $gte: monthStart }, archivedAt: null }),
+        BillModel.find({ ...tf, period, status: { $ne: "void" } }).lean(),
         PaymentModel.aggregate<{ _id: string; total: number; count: number }>([
-          { $match: { status: "posted", paidAt: { $gte: monthStart } } },
-          {
-            $group: {
-              _id: { $dateToString: { format: "%Y-%m", date: "$paidAt" } },
-              total: { $sum: "$amount" },
-              count: { $sum: 1 },
-            },
-          },
+          { $match: { ...tf, status: "posted", paidAt: { $gte: monthStart } } },
+          { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$paidAt" } }, total: { $sum: "$amount" }, count: { $sum: 1 } } },
         ]),
-        getCustomerBalances(),
-        BillModel.find({ status: "overdue", balance: { $gt: 0 } })
-          .sort({ dueDate: 1 })
-          .limit(6)
-          .lean(),
-        PaymentModel.find({ status: "posted" }).sort({ paidAt: -1 }).limit(6).lean(),
-        CustomerModel.find({ archivedAt: null }).sort({ createdAt: -1 }).limit(8).lean(),
-        AreaModel.find({ isActive: true }).lean(),
-        PackageModel.find({ isActive: true }).lean(),
+        getCustomerBalances(user.tenantId),
+        BillModel.find({ ...tf, status: "overdue", balance: { $gt: 0 } }).sort({ dueDate: 1 }).limit(6).lean(),
+        PaymentModel.find({ ...tf, status: "posted" }).sort({ paidAt: -1 }).limit(6).lean(),
+        CustomerModel.find({ ...tf, archivedAt: null }).sort({ createdAt: -1 }).limit(8).lean(),
+        AreaModel.find({ ...tf, isActive: true }).lean(),
+        PackageModel.find({ ...tf, isActive: true }).lean(),
       ]);
 
     const trendAgg = await PaymentModel.aggregate<{ _id: string; total: number }>([
-      { $match: { status: "posted", paidAt: { $gte: new Date(now.getFullYear(), now.getMonth() - 5, 1) } } },
-      {
-        $group: {
-          _id: { $dateToString: { format: "%Y-%m", date: "$paidAt" } },
-          total: { $sum: "$amount" },
-        },
-      },
+      { $match: { ...tf, status: "posted", paidAt: { $gte: new Date(now.getFullYear(), now.getMonth() - 5, 1) } } },
+      { $group: { _id: { $dateToString: { format: "%Y-%m", date: "$paidAt" } }, total: { $sum: "$amount" } } },
     ]);
     const trendMap = new Map(trendAgg.map((r) => [r._id, r.total]));
     const collectionTrend = months.map((m) => ({ period: m, amount: trendMap.get(m) || 0 }));
@@ -62,11 +49,7 @@ export async function GET() {
     const billedThisMonth = monthBills.reduce((s, b) => s + (b.totalAmount || 0), 0);
     const collectedThisMonth = monthPayments.reduce((s, p) => s + p.total, 0);
     const totalOutstanding = Array.from(balances.values()).reduce((s, b) => s + b.due, 0);
-    const overdueCustomerIds = new Set(
-      (await BillModel.find({ status: "overdue", balance: { $gt: 0 } }, { customerId: 1 }).lean()).map((b) =>
-        String(b.customerId)
-      )
-    );
+    const overdueCustomerIds = new Set((await BillModel.find({ ...tf, status: "overdue", balance: { $gt: 0 } }, { customerId: 1 }).lean()).map((b) => String(b.customerId)));
 
     const periodBills = monthBills;
     const paidCount = periodBills.filter((b) => b.status === "paid").length;
@@ -79,80 +62,21 @@ export async function GET() {
 
     const customerSummary = (c: (typeof recentCustomers)[number]) => {
       const bal = balances.get(String(c._id));
-      return {
-        _id: String(c._id),
-        name: c.name,
-        phone: c.phone,
-        phoneIntl: c.phoneIntl,
-        wifiId: c.wifiId,
-        monthlyCharge: c.monthlyCharge,
-        status: c.status,
-        address: c.address,
-        areaName: areaMap.get(String(c.areaId))?.name || "—",
-        areaNameBn: (areaMap.get(String(c.areaId)) as { nameBn?: string } | undefined)?.nameBn || "",
-        packageLabel: c.packageId ? packageMap.get(String(c.packageId))?.speedLabel || "—" : "—",
-        due: bal?.due || 0,
-        overdue: bal?.overdue || 0,
-        lastPaymentAt: bal?.lastPaymentAt || null,
-      };
+      return { _id: String(c._id), name: c.name, phone: c.phone, phoneIntl: c.phoneIntl, wifiId: c.wifiId, monthlyCharge: c.monthlyCharge, status: c.status, address: c.address, areaName: areaMap.get(String(c.areaId))?.name || "—", areaNameBn: (areaMap.get(String(c.areaId)) as { nameBn?: string } | undefined)?.nameBn || "", packageLabel: c.packageId ? packageMap.get(String(c.packageId))?.speedLabel || "—" : "—", due: bal?.due || 0, overdue: bal?.overdue || 0, lastPaymentAt: bal?.lastPaymentAt || null };
     };
 
-    const overdueList = overdueBills.map((b) => {
-      const bal = balances.get(String(b.customerId));
-      return {
-        billId: String(b._id),
-        customerId: String(b.customerId),
-        name: b.customerNameSnapshot,
-        wifiId: b.wifiIdSnapshot,
-        due: bal?.due || b.balance,
-        dueDate: b.dueDate,
-        daysOverdue: Math.max(0, Math.floor((Date.now() - new Date(b.dueDate).getTime()) / 86400000)),
-      };
-    });
-
-    const overdueCustomerDetails = await CustomerModel.find({
-      _id: { $in: overdueList.map((o) => o.customerId) },
-    }).lean();
+    const overdueList = overdueBills.map((b) => ({ billId: String(b._id), customerId: String(b.customerId), name: b.customerNameSnapshot, wifiId: b.wifiIdSnapshot, due: balances.get(String(b.customerId))?.due || b.balance, dueDate: b.dueDate, daysOverdue: Math.max(0, Math.floor((Date.now() - new Date(b.dueDate).getTime()) / 86400000)) }));
+    const overdueCustomerDetails = await CustomerModel.find({ ...tf, _id: { $in: overdueList.map((o) => o.customerId) } }).lean();
     const overdueCustomerMap = new Map(overdueCustomerDetails.map((c) => [String(c._id), c]));
 
-    return ok(
-      serialize({
-        kpis: {
-          totalCustomers: customerCount,
-          activeCustomers: activeCount,
-          newThisMonth,
-          billedThisMonth,
-          invoicesGenerated: periodBills.length,
-          collectedThisMonth,
-          collectionRate: billedThisMonth > 0 ? Math.min(100, Math.round((collectedThisMonth / billedThisMonth) * 1000) / 10) : 0,
-          totalOutstanding,
-          overdueCustomers: overdueCustomerIds.size,
-        },
-        collectionTrend,
-        paymentStatus: {
-          paid: paidCount,
-          partial: partialCount,
-          unpaid: unpaidCount,
-          paidPct: Math.round((paidCount / totalBilledCount) * 1000) / 10,
-          partialPct: Math.round((partialCount / totalBilledCount) * 1000) / 10,
-          unpaidPct: Math.round((unpaidCount / totalBilledCount) * 1000) / 10,
-        },
-        recentCustomers: recentCustomers.map(customerSummary),
-        overdueFollowUp: overdueList.map((o) => ({
-          ...o,
-          phoneIntl: overdueCustomerMap.get(o.customerId)?.phoneIntl || "",
-        })),
-        recentPayments: recentPayments.map((p) => ({
-          _id: String(p._id),
-          receiptNo: p.receiptNo,
-          customerName: p.customerNameSnapshot,
-          wifiId: p.wifiIdSnapshot,
-          amount: p.amount,
-          method: p.method,
-          paidAt: p.paidAt,
-        })),
-      })
-    );
+    return ok(serialize({
+      kpis: { totalCustomers: customerCount, activeCustomers: activeCount, newThisMonth, billedThisMonth, invoicesGenerated: periodBills.length, collectedThisMonth, collectionRate: billedThisMonth > 0 ? Math.min(100, Math.round((collectedThisMonth / billedThisMonth) * 1000) / 10) : 0, totalOutstanding, overdueCustomers: overdueCustomerIds.size },
+      collectionTrend,
+      paymentStatus: { paid: paidCount, partial: partialCount, unpaid: unpaidCount, paidPct: Math.round((paidCount / totalBilledCount) * 1000) / 10, partialPct: Math.round((partialCount / totalBilledCount) * 1000) / 10, unpaidPct: Math.round((unpaidCount / totalBilledCount) * 1000) / 10 },
+      recentCustomers: recentCustomers.map(customerSummary),
+      overdueFollowUp: overdueList.map((o) => ({ ...o, phoneIntl: overdueCustomerMap.get(o.customerId)?.phoneIntl || "" })),
+      recentPayments: recentPayments.map((p) => ({ _id: String(p._id), receiptNo: p.receiptNo, customerName: p.customerNameSnapshot, wifiId: p.wifiIdSnapshot, amount: p.amount, method: p.method, paidAt: p.paidAt })),
+    }));
   } catch (error) {
     return fail(error);
   }

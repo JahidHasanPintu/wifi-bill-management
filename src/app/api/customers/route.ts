@@ -1,4 +1,4 @@
-import { requireAuth } from "@/lib/auth/guard";
+import { requireAuth, tenantFilter, tenantObjId } from "@/lib/auth/guard";
 import { connectDB } from "@/lib/db/mongoose";
 import { AreaModel } from "@/lib/models/Area";
 import { CustomerModel } from "@/lib/models/Customer";
@@ -12,7 +12,7 @@ import { fail, ok, serialize } from "@/lib/utils/api";
 
 export async function GET(request: Request) {
   try {
-    await requireAuth("customers.view");
+    const user = await requireAuth("customers.view");
     await connectDB();
     const { searchParams } = new URL(request.url);
     const q = (searchParams.get("q") || "").trim();
@@ -23,12 +23,13 @@ export async function GET(request: Request) {
     const page = Math.max(1, Number(searchParams.get("page") || 1));
     const limit = Math.min(100, Math.max(1, Number(searchParams.get("limit") || 12)));
 
-    const filter: Record<string, unknown> = { archivedAt: null };
+    const tf = tenantFilter(user);
+    const filter: Record<string, unknown> = { ...tf, archivedAt: null };
     if (areaId && Types.ObjectId.isValid(areaId)) filter.areaId = new Types.ObjectId(areaId);
     if (packageId && Types.ObjectId.isValid(packageId)) filter.packageId = new Types.ObjectId(packageId);
     if (status && status !== "all") filter.status = status;
     if (q) {
-      const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escaped = q.trim().replace(/[.*+?^${}()|]/g, '\$&');
       filter.$or = [
         { name: { $regex: escaped, $options: "i" } },
         { wifiId: { $regex: escaped, $options: "i" } },
@@ -38,16 +39,12 @@ export async function GET(request: Request) {
     }
 
     const [customers, total, balances, areas, packages, collectors] = await Promise.all([
-      CustomerModel.find(filter)
-        .sort({ createdAt: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .lean(),
+      CustomerModel.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       CustomerModel.countDocuments(filter),
-      getCustomerBalances(),
-      AreaModel.find().lean(),
-      PackageModel.find().lean(),
-      UserModel.find({}, { name: 1 }).lean(),
+      getCustomerBalances(user.tenantId),
+      AreaModel.find(tf).lean(),
+      PackageModel.find(tf).lean(),
+      UserModel.find(tf, { name: 1 }).lean(),
     ]);
 
     const areaMap = new Map(areas.map((a) => [String(a._id), a]));
@@ -99,11 +96,13 @@ export async function POST(request: Request) {
     const body = customerSchema.parse(await request.json());
     const phoneIntl = parseBangladeshPhoneOrThrow(body.phone);
     const wifiId = body.wifiId.toUpperCase().trim();
+    const t = tenantObjId(user);
 
-    const duplicate = await CustomerModel.findOne({ wifiId });
+    const duplicate = await CustomerModel.findOne({ tenantId: t, wifiId });
     if (duplicate) return fail(new Error(`WiFi ID ${wifiId} already exists`), 409);
 
     const customer = await CustomerModel.create({
+      tenantId: t,
       name: body.name,
       phone: body.phone,
       phoneIntl,
@@ -126,6 +125,7 @@ export async function POST(request: Request) {
     });
 
     await AuditLogModel.create({
+      tenantId: t,
       actorUserId: new Types.ObjectId(user.id),
       action: "customers.create",
       entityType: "Customer",

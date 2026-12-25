@@ -15,8 +15,13 @@ export interface CustomerBalance {
   oldestDueDate: string | null;
 }
 
-export async function getCustomerBalances(): Promise<Map<string, CustomerBalance>> {
+function tid(tenantId: string) {
+  return new Types.ObjectId(tenantId);
+}
+
+export async function getCustomerBalances(tenantId: string): Promise<Map<string, CustomerBalance>> {
   const map = new Map<string, CustomerBalance>();
+  const t = tid(tenantId);
   const [billAgg, paymentAgg] = await Promise.all([
     BillModel.aggregate<{
       _id: Types.ObjectId;
@@ -25,7 +30,7 @@ export async function getCustomerBalances(): Promise<Map<string, CustomerBalance
       unpaidBills: number;
       oldestDueDate: Date | null;
     }>([
-      { $match: { status: { $in: ["unpaid", "partial", "overdue"] } } },
+      { $match: { tenantId: t, status: { $in: ["unpaid", "partial", "overdue"] } } },
       {
         $group: {
           _id: "$customerId",
@@ -41,7 +46,7 @@ export async function getCustomerBalances(): Promise<Map<string, CustomerBalance
       },
     ]),
     PaymentModel.aggregate<{ _id: Types.ObjectId; lastPaymentAt: Date }>([
-      { $match: { status: "posted" } },
+      { $match: { tenantId: t, status: "posted" } },
       { $group: { _id: "$customerId", lastPaymentAt: { $max: "$paidAt" } } },
     ]),
   ]);
@@ -71,17 +76,17 @@ export async function getCustomerBalances(): Promise<Map<string, CustomerBalance
   return map;
 }
 
-export async function refreshBillStatuses(): Promise<void> {
+export async function refreshBillStatuses(tenantId: string): Promise<void> {
   const now = new Date();
   await BillModel.updateMany(
-    { status: "unpaid", dueDate: { $lt: now }, balance: { $gt: 0 } },
+    { tenantId: tid(tenantId), status: "unpaid", dueDate: { $lt: now }, balance: { $gt: 0 } },
     { $set: { status: "overdue" } }
   );
 }
 
-export async function getSuggestedWifiId(): Promise<string> {
-  const customers = await CustomerModel.find({}, { wifiId: 1 }).lean();
-  let max = 1284;
+export async function getSuggestedWifiId(tenantId: string): Promise<string> {
+  const customers = await CustomerModel.find({ tenantId: tid(tenantId) }, { wifiId: 1 }).lean();
+  let max = 1000;
   for (const c of customers) {
     const n = parseInt(String(c.wifiId).replace(/\D/g, ""), 10);
     if (!Number.isNaN(n) && n > max) max = n;
@@ -90,16 +95,18 @@ export async function getSuggestedWifiId(): Promise<string> {
 }
 
 export async function generateMonthlyBills(
+  tenantId: string,
   period: string,
   dueDay: number,
   actorId: string
 ): Promise<{ created: number; skipped: number; totalAmount: number }> {
   await connectDB();
-  await refreshBillStatuses();
+  await refreshBillStatuses(tenantId);
+  const t = tid(tenantId);
 
   const [year, month] = period.split("-").map(Number);
-  const customers = await CustomerModel.find({ status: "active", archivedAt: null }).lean();
-  const existing = await BillModel.find({ period }, { billKey: 1 }).lean();
+  const customers = await CustomerModel.find({ tenantId: t, status: "active", archivedAt: null }).lean();
+  const existing = await BillModel.find({ tenantId: t, period }, { billKey: 1 }).lean();
   const existingKeys = new Set(existing.map((b) => b.billKey));
 
   const issueDate = new Date(year, month - 1, 1);
@@ -111,6 +118,7 @@ export async function generateMonthlyBills(
     if (existingKeys.has(billKey)) continue;
     const total = Number(c.monthlyCharge || 0);
     docs.push({
+      tenantId: t,
       billKey,
       customerId: c._id,
       wifiIdSnapshot: c.wifiId,
@@ -143,6 +151,7 @@ export async function generateMonthlyBills(
   }
 
   await AuditLogModel.create({
+    tenantId: t,
     actorUserId: new Types.ObjectId(actorId),
     action: "billing.generate",
     entityType: "Bill",
@@ -167,22 +176,23 @@ export interface RecordPaymentInput {
   billId?: string | null;
 }
 
-export async function recordPayment(input: RecordPaymentInput, actorId: string) {
+export async function recordPayment(tenantId: string, input: RecordPaymentInput, actorId: string) {
   await connectDB();
-  const customer = await CustomerModel.findById(input.customerId);
+  const t = tid(tenantId);
+  const customer = await CustomerModel.findOne({ _id: input.customerId, tenantId: t });
   if (!customer) throw new Error("Customer not found");
 
-  const setting = await SettingModel.findOne({ key: "general" }).lean();
+  const setting = await SettingModel.findOne({ tenantId: t, key: "general" }).lean();
   const prefix = (setting?.value as { receiptPrefix?: string } | undefined)?.receiptPrefix || "RCP";
   const now = new Date();
   const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}`;
   const receiptPrefix = `${prefix}-${ym}-`;
-  const monthCount = await PaymentModel.countDocuments({ receiptNo: { $regex: `^${receiptPrefix}` } });
+  const monthCount = await PaymentModel.countDocuments({ tenantId: t, receiptNo: { $regex: `^${receiptPrefix}` } });
 
   let receiptNo = "";
   for (let i = 0; i < 10; i++) {
     const candidate = `${receiptPrefix}${String(monthCount + 1 + i).padStart(4, "0")}`;
-    const exists = await PaymentModel.exists({ receiptNo: candidate });
+    const exists = await PaymentModel.exists({ tenantId: t, receiptNo: candidate });
     if (!exists) {
       receiptNo = candidate;
       break;
@@ -191,6 +201,7 @@ export async function recordPayment(input: RecordPaymentInput, actorId: string) 
   if (!receiptNo) receiptNo = `${receiptPrefix}${Date.now().toString().slice(-6)}`;
 
   const bills = await BillModel.find({
+    tenantId: t,
     customerId: customer._id,
     status: { $in: ["unpaid", "partial", "overdue"] },
     balance: { $gt: 0 },
@@ -201,21 +212,21 @@ export async function recordPayment(input: RecordPaymentInput, actorId: string) 
     : bills;
 
   let remaining = input.amount;
-  const allocations: { paymentId?: Types.ObjectId; billId: Types.ObjectId; customerId: Types.ObjectId; amount: number }[] = [];
+  const allocations: { paymentId?: Types.ObjectId; billId: Types.ObjectId; amount: number; tenantId: Types.ObjectId }[] = [];
 
   for (const bill of ordered) {
     if (remaining <= 0) break;
     const applied = Math.min(remaining, bill.balance);
     bill.paidAmount = Number(bill.paidAmount || 0) + applied;
     bill.balance = Number((bill.balance - applied).toFixed(2));
-    bill.status =
-      bill.balance <= 0 ? "paid" : bill.dueDate < now ? "overdue" : "partial";
+    bill.status = bill.balance <= 0 ? "paid" : bill.dueDate < now ? "overdue" : "partial";
     await bill.save();
-    allocations.push({ billId: bill._id, customerId: customer._id, amount: applied });
+    allocations.push({ billId: bill._id, amount: applied, tenantId: t });
     remaining -= applied;
   }
 
   const payment = await PaymentModel.create({
+    tenantId: t,
     receiptNo,
     customerId: customer._id,
     wifiIdSnapshot: customer.wifiId,
@@ -229,18 +240,18 @@ export async function recordPayment(input: RecordPaymentInput, actorId: string) 
     status: "posted",
   });
 
+
   if (allocations.length) {
-    await AllocationModel.insertMany(
-      allocations.map((a) => ({ ...a, paymentId: payment._id }))
-    );
+    await AllocationModel.insertMany(allocations.map((a) => ({ ...a, paymentId: payment._id })));
   }
 
   await AuditLogModel.create({
+    tenantId: t,
     actorUserId: new Types.ObjectId(actorId),
     action: "payments.create",
     entityType: "Payment",
     entityId: String(payment._id),
-    meta: { receiptNo, amount: input.amount, customerId: String(customer._id) },
+    meta: { customerId: input.customerId, amount: input.amount, receiptNo },
   });
 
   return payment;

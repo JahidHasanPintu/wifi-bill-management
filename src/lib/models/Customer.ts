@@ -2,7 +2,8 @@ import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
 
 const customerSchema = new Schema(
   {
-    wifiId: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
+    wifiId: { type: String, required: true, uppercase: true, trim: true },
     name: { type: String, required: true, trim: true },
     phone: { type: String, required: true, trim: true },
     phoneIntl: { type: String, required: true, index: true },
@@ -34,7 +35,8 @@ const customerSchema = new Schema(
   { timestamps: true }
 );
 
-customerSchema.index({ name: "text", wifiId: "text", phone: "text", phoneIntl: "text" });
+customerSchema.index({ tenantId: 1, wifiId: 1 }, { unique: true });
+customerSchema.index({ tenantId: 1, name: "text", wifiId: "text", phone: "text", phoneIntl: "text" });
 
 export type CustomerDoc = InferSchemaType<typeof customerSchema> & { _id: mongoose.Types.ObjectId };
 export const CustomerModel: Model<CustomerDoc> =

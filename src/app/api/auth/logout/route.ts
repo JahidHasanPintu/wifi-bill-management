@@ -1,9 +1,9 @@
 import { cookies } from "next/headers";
-import { SESSION_COOKIE } from "@/lib/auth/session";
 import { ok } from "@/lib/utils/api";
+import { SESSION_COOKIE, sessionCookieOptions } from "@/lib/auth/session";
 
 export async function POST() {
   const cookieStore = await cookies();
-  cookieStore.delete(SESSION_COOKIE);
+  cookieStore.set(SESSION_COOKIE, "", { ...sessionCookieOptions, maxAge: 0 });
   return ok({ success: true });
 }

@@ -2,7 +2,8 @@ import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
 
 const paymentSchema = new Schema(
   {
-    receiptNo: { type: String, required: true, unique: true },
+    tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
+    receiptNo: { type: String, required: true },
     customerId: { type: Schema.Types.ObjectId, ref: "Customer", required: true, index: true },
     wifiIdSnapshot: { type: String, required: true },
     customerNameSnapshot: { type: String, required: true },
@@ -22,6 +23,7 @@ const paymentSchema = new Schema(
   },
   { timestamps: true }
 );
+paymentSchema.index({ tenantId: 1, receiptNo: 1 }, { unique: true });
 
 export type PaymentDoc = InferSchemaType<typeof paymentSchema> & { _id: mongoose.Types.ObjectId };
 export const PaymentModel: Model<PaymentDoc> =
