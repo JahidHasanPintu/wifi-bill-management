@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, ShieldCheck, Users as UsersIcon, Check, X } from "lucide-react";
+import { Plus, ShieldCheck, Users as UsersIcon, Check, X, KeyRound } from "lucide-react";
 import { useApp } from "@/components/providers/AppProvider";
 import { Modal, PageHeader, StatusBadge } from "@/components/ui";
 
@@ -24,6 +24,9 @@ export default function StaffPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", roleIds: [] as string[] });
   const [saving, setSaving] = useState(false);
+  const [pwUser, setPwUser] = useState<StaffUser | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [savingPw, setSavingPw] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/staff", { cache: "no-store" });
@@ -62,6 +65,29 @@ export default function StaffPage() {
       body: JSON.stringify({ id: u._id, isActive: !u.isActive }),
     });
     if (res.ok) void load();
+    else { const d = await res.json(); toast(d.error || t("toast.error"), "error"); }
+  }
+
+  async function resetPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pwUser) return;
+    setSavingPw(true);
+    try {
+      const res = await fetch("/api/staff", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: pwUser._id, password: newPassword }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error);
+      toast(t("staff.passwordUpdated"));
+      setPwUser(null);
+      setNewPassword("");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t("toast.error"), "error");
+    } finally {
+      setSavingPw(false);
+    }
   }
 
   return (
@@ -100,10 +126,15 @@ export default function StaffPage() {
                     <td className="px-4 py-3.5 text-slate-500">{u.email}</td>
                     <td className="px-4 py-3.5">{locale === "bn" ? u.roleNamesBn.join(", ") : u.roleNames.join(", ")}</td>
                     <td className="px-4 py-3.5"><StatusBadge status={u.isActive ? "active" : "disconnected"} /></td>
-                    <td className="px-5 py-3.5 text-right">
-                      <button onClick={() => void toggleActive(u)} className="btn-secondary py-1.5 px-3 text-xs">
-                        {u.isActive ? t("staff.inactive") : t("staff.active")}
-                      </button>
+                    <td className="px-5 py-3.5">
+                      <div className="flex justify-end gap-2">
+                        <button onClick={() => { setPwUser(u); setNewPassword(""); }} className="btn-secondary py-1.5 px-3 text-xs">
+                          <KeyRound className="h-3.5 w-3.5" /> {t("staff.resetPassword")}
+                        </button>
+                        <button onClick={() => void toggleActive(u)} className="btn-secondary py-1.5 px-3 text-xs">
+                          {u.isActive ? t("staff.inactive") : t("staff.active")}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -176,6 +207,19 @@ export default function StaffPage() {
           <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
             <button type="button" onClick={() => setOpen(false)} className="btn-secondary">{t("action.cancel")}</button>
             <button type="submit" disabled={saving || form.roleIds.length === 0} className="btn-primary">{saving ? t("common.loading") : t("action.save")}</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={!!pwUser} onClose={() => { setPwUser(null); setNewPassword(""); }} title={t("staff.resetPassword")} subtitle={pwUser ? `${pwUser.name} · ${pwUser.email}` : undefined}>
+        <form onSubmit={resetPassword} className="p-5 sm:p-6 space-y-4">
+          <div>
+            <label className="label">{t("staff.newPassword")} *</label>
+            <input required type="password" minLength={6} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="input mt-1.5" />
+          </div>
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+            <button type="button" onClick={() => { setPwUser(null); setNewPassword(""); }} className="btn-secondary">{t("action.cancel")}</button>
+            <button type="submit" disabled={savingPw} className="btn-primary">{savingPw ? t("common.loading") : t("action.save")}</button>
           </div>
         </form>
       </Modal>

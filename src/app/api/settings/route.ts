@@ -1,3 +1,4 @@
+import bcrypt from "bcryptjs";
 import { Types } from "mongoose";
 import { requireAuth } from "@/lib/auth/guard";
 import { connectDB } from "@/lib/db/mongoose";
@@ -5,6 +6,12 @@ import { AreaModel } from "@/lib/models/Area";
 import { PackageModel } from "@/lib/models/Package";
 import { SettingModel } from "@/lib/models/Setting";
 import { AuditLogModel } from "@/lib/models/AuditLog";
+import { UserModel } from "@/lib/models/User";
+import { RoleModel } from "@/lib/models/Role";
+import { CustomerModel } from "@/lib/models/Customer";
+import { BillModel } from "@/lib/models/Bill";
+import { PaymentModel } from "@/lib/models/Payment";
+import { AllocationModel } from "@/lib/models/PaymentAllocation";
 import { fail, ok, serialize } from "@/lib/utils/api";
 
 export async function GET() {
@@ -30,10 +37,70 @@ export async function GET() {
 
 export async function PUT(request: Request) {
   try {
-    const actor = await requireAuth("settings.manage");
-    await connectDB();
     const body = await request.json();
     const action = body.action || "general";
+
+    if (action === "changePassword") {
+      const actor = await requireAuth();
+      await connectDB();
+      const currentPassword = String(body.currentPassword || "");
+      const newPassword = String(body.newPassword || "");
+      if (!currentPassword || !newPassword) return fail(new Error("Current and new password are required"), 400);
+      if (newPassword.length < 6) return fail(new Error("New password must be at least 6 characters"), 400);
+      const user = await UserModel.findById(actor.id);
+      if (!user) return fail(new Error("User not found"), 404);
+      const match = await bcrypt.compare(currentPassword, user.passwordHash);
+      if (!match) return fail(new Error("Current password is incorrect"), 400);
+      user.passwordHash = await bcrypt.hash(newPassword, 10);
+      await user.save();
+      await AuditLogModel.create({
+        actorUserId: new Types.ObjectId(actor.id),
+        action: "users.change_own_password",
+        entityType: "User",
+        entityId: actor.id,
+      });
+      return ok({ success: true });
+    }
+
+    if (action === "resetAllData") {
+      const actor = await requireAuth("settings.manage");
+      if (!actor.isSuperAdmin) return fail(new Error("Only super admin can reset all data"), 403);
+      await connectDB();
+      const password = String(body.password || "");
+      const confirm = String(body.confirm || "");
+      if (!password) return fail(new Error("Password is required"), 400);
+      if (confirm !== "RESET") return fail(new Error("Type RESET to confirm"), 400);
+      const user = await UserModel.findById(actor.id);
+      if (!user) return fail(new Error("User not found"), 404);
+      const match = await bcrypt.compare(password, user.passwordHash);
+      if (!match) return fail(new Error("Password is incorrect"), 400);
+
+      const superAdminRole = await RoleModel.findOne({ slug: "super_admin" }).lean();
+      const superAdminIds = superAdminRole
+        ? (await UserModel.find({ roleIds: superAdminRole._id }, { _id: 1 }).lean()).map((u) => u._id)
+        : [new Types.ObjectId(actor.id)];
+
+      await Promise.all([
+        AllocationModel.deleteMany({}),
+        PaymentModel.deleteMany({}),
+        BillModel.deleteMany({}),
+        CustomerModel.deleteMany({}),
+        AuditLogModel.deleteMany({}),
+        UserModel.deleteMany({ _id: { $nin: superAdminIds } }),
+      ]);
+
+      await AuditLogModel.create({
+        actorUserId: new Types.ObjectId(actor.id),
+        action: "settings.reset_all_data",
+        entityType: "System",
+        entityId: "all",
+        meta: { keptSuperAdminIds: superAdminIds.map(String) },
+      });
+      return ok({ success: true });
+    }
+
+    const actor = await requireAuth("settings.manage");
+    await connectDB();
 
     if (action === "general") {
       const value = {

@@ -13,6 +13,7 @@ export interface AuthUser {
   roles: { id: string; name: string; nameBn: string; slug: string }[];
   permissions: Permission[];
   assignedAreaIds: string[];
+  isSuperAdmin: boolean;
 }
 
 export class AuthError extends Error {
@@ -49,6 +50,7 @@ export async function getAuthUser(): Promise<AuthUser | null> {
     })),
     permissions: Array.from(permissions),
     assignedAreaIds: (user.assignedAreaIds || []).map(String),
+    isSuperAdmin: roles.some((r) => r.slug === "super_admin"),
   };
 }
 

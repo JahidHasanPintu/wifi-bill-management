@@ -3,12 +3,13 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Plus, Search, RotateCcw, ChevronLeft, ChevronRight, Users, Archive, Pencil } from "lucide-react";
+import { Plus, Search, RotateCcw, ChevronLeft, ChevronRight, Users, Archive, Pencil, Upload } from "lucide-react";
 import { useApp } from "@/components/providers/AppProvider";
 import { Avatar, EmptyState, PageHeader, StatusBadge } from "@/components/ui";
 import { CustomerFormModal, type CustomerFormValues } from "@/components/customers/CustomerFormModal";
 import { PaymentModal } from "@/components/customers/PaymentModal";
 import { ContactActions } from "@/components/customers/ContactActions";
+import { ImportCustomersModal } from "@/components/customers/ImportCustomersModal";
 import { cn, formatDate, formatLocalizedNumber, formatMoney } from "@/lib/utils/format";
 import { formatPhoneDisplay } from "@/lib/utils/phone";
 
@@ -33,6 +34,7 @@ function CustomersContent() {
   const [pages, setPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [addOpen, setAddOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editCustomer, setEditCustomer] = useState<CustomerFormValues | null>(null);
   const [payCustomer, setPayCustomer] = useState<CustomerRow | null>(null);
 
@@ -82,7 +84,12 @@ function CustomersContent() {
       <PageHeader
         title={t("customer.title")}
         subtitle={t("customer.subtitle")}
-        actions={<button onClick={() => setAddOpen(true)} className="btn-primary"><Plus className="h-4 w-4" /> {t("action.addCustomer")}</button>}
+        actions={
+          <div className="flex gap-2">
+            <button onClick={() => setImportOpen(true)} className="btn-secondary"><Upload className="h-4 w-4" /> {t("action.importCsv")}</button>
+            <button onClick={() => setAddOpen(true)} className="btn-primary"><Plus className="h-4 w-4" /> {t("action.addCustomer")}</button>
+          </div>
+        }
       />
 
       <section className="card overflow-hidden">
@@ -180,6 +187,7 @@ function CustomersContent() {
       <CustomerFormModal open={addOpen} onClose={() => setAddOpen(false)} onSaved={load} />
       <CustomerFormModal open={!!editCustomer} onClose={() => setEditCustomer(null)} initial={editCustomer} onSaved={load} />
       <PaymentModal open={!!payCustomer} onClose={() => setPayCustomer(null)} customer={payCustomer} onSaved={load} />
+      <ImportCustomersModal open={importOpen} onClose={() => setImportOpen(false)} onImported={load} />
     </div>
   );
 }

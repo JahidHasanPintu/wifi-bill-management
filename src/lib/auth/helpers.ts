@@ -24,5 +24,6 @@ export async function authUserFromDb(user: {
     })),
     permissions: Array.from(collectPermissions(roles)),
     assignedAreaIds: (user.assignedAreaIds || []).map(String),
+    isSuperAdmin: roles.some((r) => r.slug === "super_admin"),
   };
 }

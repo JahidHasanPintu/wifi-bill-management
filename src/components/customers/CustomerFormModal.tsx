@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { Download } from "lucide-react";
+import * as XLSX from "xlsx";
 import { useApp } from "@/components/providers/AppProvider";
 import { Modal } from "@/components/ui";
 
@@ -101,6 +103,19 @@ export function CustomerFormModal({
     }
   }
 
+  function downloadSample() {
+    const rows = [{
+      name: "Abdullah Rahman", phone: "01712000001", wifiId: "NB-2001", area: meta?.areas[0]?.name || "Mirpur",
+      package: meta?.packages[0]?.speedLabel || "10 Mbps", monthlyCharge: meta?.packages[0]?.monthlyPrice || 800,
+      address: "House 12, Road 3, Mirpur 10, Dhaka", dueDay: 10, status: "active",
+      connectionDate: new Date().toISOString().slice(0, 10), collector: "", notes: "",
+    }];
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Customers");
+    XLSX.writeFile(wb, "netbill-customers-sample.csv", { bookType: "csv" });
+  }
+
   return (
     <Modal
       open={open}
@@ -110,6 +125,14 @@ export function CustomerFormModal({
       wide
     >
       <form onSubmit={submit} className="p-5 sm:p-6">
+        {!initial?._id && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand-100 bg-brand-50/60 px-3 py-2.5">
+            <p className="text-xs text-brand-800">{t("import.subtitle")}</p>
+            <button type="button" onClick={downloadSample} className="btn-secondary py-1.5 px-3 text-xs">
+              <Download className="h-3.5 w-3.5" /> {t("action.downloadSample")}
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="label">{t("customer.fullName")} *</label>

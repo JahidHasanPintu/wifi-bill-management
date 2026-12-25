@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Plus, Trash2, Settings2 } from "lucide-react";
+import { Plus, Trash2, Settings2, KeyRound, AlertTriangle } from "lucide-react";
 import { useApp } from "@/components/providers/AppProvider";
-import { PageHeader } from "@/components/ui";
+import { Modal, PageHeader } from "@/components/ui";
 import { formatMoney } from "@/lib/utils/format";
 
 interface PackageItem { _id: string; name: string; speedLabel: string; monthlyPrice: number; isActive: boolean }
@@ -18,7 +18,7 @@ interface SettingsData {
 }
 
 export default function SettingsPage() {
-  const { t, locale, toast, refreshMeta } = useApp();
+  const { t, locale, toast, refreshMeta, user } = useApp();
   const [data, setData] = useState<SettingsData | null>(null);
   const [business, setBusiness] = useState({
     businessName: "", businessPhone: "", businessAddress: "", graceDays: 5, receiptPrefix: "RCP",
@@ -27,6 +27,12 @@ export default function SettingsPage() {
   const [pkg, setPkg] = useState({ name: "", speedLabel: "", monthlyPrice: "" });
   const [area, setArea] = useState({ name: "", nameBn: "", code: "" });
   const [saving, setSaving] = useState(false);
+  const [pw, setPw] = useState({ currentPassword: "", newPassword: "", confirm: "" });
+  const [savingPw, setSavingPw] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetWord, setResetWord] = useState("");
+  const [resetting, setResetting] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/settings", { cache: "no-store" });
@@ -81,6 +87,52 @@ export default function SettingsPage() {
     } else {
       const d = await res.json();
       toast(d.error || t("toast.error"), "error");
+    }
+  }
+
+  async function changePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (pw.newPassword !== pw.confirm) { toast(t("settings.passwordMismatch"), "error"); return; }
+    setSavingPw(true);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "changePassword", currentPassword: pw.currentPassword, newPassword: pw.newPassword }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error);
+      toast(t("settings.passwordChanged"));
+      setPw({ currentPassword: "", newPassword: "", confirm: "" });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t("toast.error"), "error");
+    } finally {
+      setSavingPw(false);
+    }
+  }
+
+  async function resetAllData(e: React.FormEvent) {
+    e.preventDefault();
+    if (resetWord !== "RESET") { toast(t("settings.resetWordMismatch"), "error"); return; }
+    setResetting(true);
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resetAllData", password: resetPassword, confirm: resetWord }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error);
+      toast(t("settings.resetSuccess"));
+      setResetOpen(false);
+      setResetPassword("");
+      setResetWord("");
+      await refreshMeta();
+      void load();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : t("toast.error"), "error");
+    } finally {
+      setResetting(false);
     }
   }
 
@@ -168,6 +220,59 @@ export default function SettingsPage() {
           </div>
         </section>
       </div>
+
+      <form onSubmit={changePassword} className="card p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2 text-brand-700 font-bold"><KeyRound className="h-4 w-4" /> {t("settings.changePassword")}</div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label className="label">{t("settings.currentPassword")}</label>
+            <input type="password" required value={pw.currentPassword} onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })} className="input mt-1.5" />
+          </div>
+          <div>
+            <label className="label">{t("settings.newPassword")}</label>
+            <input type="password" required minLength={6} value={pw.newPassword} onChange={(e) => setPw({ ...pw, newPassword: e.target.value })} className="input mt-1.5" />
+          </div>
+          <div>
+            <label className="label">{t("settings.confirmPassword")}</label>
+            <input type="password" required minLength={6} value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} className="input mt-1.5" />
+          </div>
+        </div>
+        <div className="flex justify-end">
+          <button type="submit" disabled={savingPw} className="btn-primary">{savingPw ? t("common.loading") : t("settings.changePassword")}</button>
+        </div>
+      </form>
+
+      {user?.isSuperAdmin && (
+        <section className="card border-red-200 p-5 sm:p-6">
+          <div className="flex items-start justify-between gap-4 flex-col sm:flex-row">
+            <div>
+              <div className="flex items-center gap-2 text-red-700 font-bold"><AlertTriangle className="h-4 w-4" /> {t("settings.resetAllData")}</div>
+              <p className="text-sm text-slate-500 mt-2 max-w-2xl">{t("settings.resetAllDataDesc")}</p>
+            </div>
+            <button onClick={() => setResetOpen(true)} className="btn-secondary border-red-200 text-red-700 hover:bg-red-50 shrink-0">{t("settings.resetAllData")}</button>
+          </div>
+        </section>
+      )}
+
+      <Modal open={resetOpen} onClose={() => { setResetOpen(false); setResetPassword(""); setResetWord(""); }} title={t("settings.resetAllData")} subtitle={t("settings.resetAllDataDesc")}>
+        <form onSubmit={resetAllData} className="p-5 sm:p-6 space-y-4">
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+            {t("settings.resetAllDataDesc")}
+          </div>
+          <div>
+            <label className="label">{t("settings.resetConfirm")}</label>
+            <input type="password" required value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} className="input mt-1.5" />
+          </div>
+          <div>
+            <label className="label">{t("settings.resetType")}</label>
+            <input required value={resetWord} onChange={(e) => setResetWord(e.target.value)} placeholder="RESET" className="input mt-1.5 font-mono" />
+          </div>
+          <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+            <button type="button" onClick={() => { setResetOpen(false); setResetPassword(""); setResetWord(""); }} className="btn-secondary">{t("action.cancel")}</button>
+            <button type="submit" disabled={resetting || resetWord !== "RESET"} className="rounded-xl bg-red-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">{resetting ? t("common.loading") : t("settings.resetAllData")}</button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

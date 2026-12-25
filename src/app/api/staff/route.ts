@@ -94,19 +94,29 @@ export async function PATCH(request: Request) {
     const user = await UserModel.findById(body.id);
     if (!user) return fail(new Error("User not found"), 404);
 
-    if (typeof body.isActive === "boolean") user.isActive = body.isActive;
-    if (Array.isArray(body.roleIds)) user.roleIds = body.roleIds.map((id: string) => new Types.ObjectId(id));
+    const targetRoles = await RoleModel.find({ _id: { $in: user.roleIds || [] } }).lean();
+    const targetIsSuperAdmin = targetRoles.some((r) => r.slug === "super_admin");
+
+    if (typeof body.isActive === "boolean") {
+      if (targetIsSuperAdmin && body.isActive === false) return fail(new Error("Super admin cannot be deactivated"), 400);
+      user.isActive = body.isActive;
+    }
+    if (Array.isArray(body.roleIds)) {
+      if (targetIsSuperAdmin && !actor.isSuperAdmin) return fail(new Error("Only super admin can change super admin roles"), 403);
+      user.roleIds = body.roleIds.map((id: string) => new Types.ObjectId(id));
+    }
     if (body.password && body.password.length >= 6) {
+      if (targetIsSuperAdmin && !actor.isSuperAdmin) return fail(new Error("Only super admin can reset a super admin password"), 403);
       user.passwordHash = await bcrypt.hash(body.password, 10);
     }
     await user.save();
 
     await AuditLogModel.create({
       actorUserId: new Types.ObjectId(actor.id),
-      action: "users.update",
+      action: body.password ? "users.reset_password" : "users.update",
       entityType: "User",
       entityId: String(user._id),
-      meta: { isActive: user.isActive, roleIds: user.roleIds.map(String) },
+      meta: { isActive: user.isActive, roleIds: user.roleIds.map(String), passwordChanged: !!body.password },
     });
 
     return ok({ success: true });
